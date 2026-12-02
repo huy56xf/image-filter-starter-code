@@ -936,6 +936,22 @@
     return orderCorners(out);
   }
 
+  /**
+   * Tinh chỉnh khung có sẵn (vd. khung đang bắt khi quét trực tiếp) cho sát mép giấy ở độ phân giải cao,
+   * KHÔNG nhận diện lại từ đầu → không bao giờ nhảy sang khung khác. Mỗi góc chỉ được dời ≤ 2% ảnh.
+   */
+  function refineCorners(img, corners) {
+    var fine = downscale(img, 1400), fs = fine.scale, fw = fine.image.width, fh = fine.image.height;
+    var fgrad = sobel(gaussianBlur(toGray(fine.image), fw, fh, 1.2), fw, fh);
+    var fthr = Math.max(20, percentile(fgrad.mag, 0.75) * 0.8);
+    var q = orderCorners(corners.map(function (p) { return { x: p.x * fs, y: p.y * fs }; }));
+    var r = orderCorners(refineQuad(q, fgrad, fw, fh, fthr, 0.02)), lim = Math.max(fw, fh) * 0.02;
+    return r.map(function (p, i) {
+      var ok = Math.hypot(p.x - q[i].x, p.y - q[i].y) <= lim;
+      return { x: (ok ? p.x : q[i].x) / fs, y: (ok ? p.y : q[i].y) / fs };
+    });
+  }
+
   function defaultCorners(w, h, margin) {
     var mx = w * margin, my = h * margin;
     return [{ x: mx, y: my }, { x: w - 1 - mx, y: my }, { x: w - 1 - mx, y: h - 1 - my }, { x: mx, y: h - 1 - my }];
@@ -1196,9 +1212,9 @@
    * Làm nét (unsharp mask) trên độ sáng: v + amount·(v − blur(v)), bỏ qua chênh lệch nhỏ (nhiễu nền).
    * Bán kính theo độ phân giải ảnh để nét chữ sắc mà không tạo viền giả.
    */
-  function sharpen(img, amount) {
+  function sharpen(img, amount, sigmaOpt) {
     var w = img.width, h = img.height, d = img.data, g = toGray(img);
-    var sigma = Math.max(0.6, Math.min(1.4, Math.max(w, h) / 2400));
+    var sigma = sigmaOpt || Math.max(0.6, Math.min(1.4, Math.max(w, h) / 2400));
     var bl = gaussianBlur(g, w, h, sigma);
     for (var i = 0, j = 0; i < g.length; i++, j += 4) {
       var diff = g[i] - bl[i];
@@ -1293,8 +1309,59 @@
   /**
    * @param mode 'original' | 'magic' (màu, nền trắng) | 'gray' | 'bw' (đen trắng)
    */
-  function enhance(img, mode) {
+  /** Phóng to bicubic (Catmull-Rom): biên nét chữ mượt, không bị vỡ khối như phóng to tuyến tính. */
+  function upscaleBicubic(img, k) {
+    var sw = img.width, sh = img.height, W = Math.round(sw * k), H = Math.round(sh * k), out = createImage(W, H), sd = img.data, od = out.data;
+    function cub(t) { var a = Math.abs(t); return a < 1 ? 1.5 * a * a * a - 2.5 * a * a + 1 : a < 2 ? -0.5 * a * a * a + 2.5 * a * a - 4 * a + 2 : 0; }
+    var wx = new Float32Array(W * 4), ix = new Int32Array(W * 4);
+    for (var x = 0; x < W; x++) {
+      var fx = (x + 0.5) / k - 0.5, x0 = Math.floor(fx);
+      for (var m = 0; m < 4; m++) { wx[x * 4 + m] = cub(fx - (x0 - 1 + m)); ix[x * 4 + m] = clamp(x0 - 1 + m, 0, sw - 1); }
+    }
+    for (var y = 0; y < H; y++) {
+      var fy = (y + 0.5) / k - 0.5, y0 = Math.floor(fy), wy = [], iy = [];
+      for (m = 0; m < 4; m++) { wy.push(cub(fy - (y0 - 1 + m))); iy.push(clamp(y0 - 1 + m, 0, sh - 1)); }
+      for (x = 0; x < W; x++) {
+        var r = 0, g = 0, b = 0;
+        for (var j = 0; j < 4; j++) {
+          var row = iy[j] * sw, wj = wy[j];
+          for (m = 0; m < 4; m++) {
+            var p = (row + ix[x * 4 + m]) * 4, wgt = wj * wx[x * 4 + m];
+            r += sd[p] * wgt; g += sd[p + 1] * wgt; b += sd[p + 2] * wgt;
+          }
+        }
+        var o = (y * W + x) * 4;
+        od[o] = r; od[o + 1] = g; od[o + 2] = b; od[o + 3] = 255;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Đường cong "nền trắng, nét giữ nguyên": giấy (sau chuẩn hoá ≈ 255) và vết mờ nhạt → trắng hẳn,
+   * nét chữ giữ đúng độ đậm và viền mềm vốn có (không kéo điểm đen → nét không phình dày).
+   * Chỉ tăng nhẹ độ tương phản phần tối để chữ in mờ/nhạt dễ đọc hơn.
+   */
+  var CORE = 1.6, DEBLUR = 1.0;
+  function cleanTone(img, white) {
+    var lut = new Uint8ClampedArray(256), W0 = white || 228;
+    for (var v = 0; v < 256; v++) {
+      var x = Math.min(1, v / W0);                       // trên mức W0 (giấy, vết mờ) → trắng hẳn
+      // lõi nét (tối) đậm hơn cho dễ đọc; phần viền sáng (x > 0.7) giữ nguyên → nét không phình dày
+      lut[v] = 255 * (x < 0.7 ? 0.7 * Math.pow(x / 0.7, CORE) : x);
+    }
+    var out = createImage(img.width, img.height), d = img.data, o = out.data;
+    for (var j = 0; j < d.length; j += 4) { o[j] = lut[d[j] | 0]; o[j + 1] = lut[d[j + 1] | 0]; o[j + 2] = lut[d[j + 2] | 0]; o[j + 3] = 255; }
+    return out;
+  }
+
+  function enhance(img, mode, opts) {
+    opts = opts || {};
     if (mode === 'original') return img;
+    // Trang độ phân giải thấp (quét trực tiếp từ video): phóng to bicubic TRƯỚC khi xử lý để biên chữ mượt
+    var minSide = Math.min(img.width, img.height);
+    if (opts.upscale && minSide < 1400) img = upscaleBicubic(img, Math.min(2, 1600 / minSide));
+    if (opts.style === 'v5') {
     // Khử bóng TRƯỚC, dọn mép SAU: sau khi chuẩn hoá ánh sáng, giấy nằm trong bóng trở lại trắng
     // nên không bị nhầm là nền bàn (trước đây dọn mép trên ảnh gốc → xoá mất chữ trong vùng bóng).
     var norm = cleanBorders(img, normalizeIllumination(img));
@@ -1309,6 +1376,16 @@
       default:
         // gamma nhẹ (1.05) giữ viền mềm của nét chữ → chữ không phình đen / răng cưa; làm nét nhẹ sau cùng
         return sharpen(saturate(levels(norm, 0.005, 0.5, 1.05, 222), 1.2), 0.6);
+    }
+    }
+    var nm = cleanBorders(img, normalizeIllumination(img));
+    // Khử nhoè (unsharp mask) TRƯỚC khi đổi tông: phần nhoè hai bên nét bị thu lại → nét mảnh và rõ hơn,
+    // khác với tăng tương phản đơn thuần (làm nét phình dày). Ảnh càng nhoè (độ phân giải gốc thấp) càng mạnh.
+    nm = sharpen(nm, DEBLUR * (minSide < 1400 ? 1 : 0.6), 1.2 * Math.max(1, 1400 / minSide) * (minSide < 1400 ? Math.min(2, 1600 / minSide) / 2 : 0.6));
+    switch (mode) {
+      case 'gray': { var t = cleanTone(nm); return grayImage(toGray(t), t.width, t.height); }
+      case 'bw': return binarize(nm);
+      default: return saturate(cleanTone(nm), 1.1);
     }
   }
 
@@ -1673,6 +1750,8 @@
 
   return {
     detectDocument: detectDocument,
+    refineCorners: refineCorners,
+    _setCore: function (v, d) { CORE = v; if (d !== undefined) DEBLUR = d; },
     defaultCorners: defaultCorners,
     orderCorners: orderCorners,
     getPerspectiveTransform: getPerspectiveTransform,
