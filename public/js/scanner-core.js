@@ -1563,7 +1563,7 @@
     }
     function polyVal(co, u) { var v = 0, pw = 1; for (var t = 0; t < co.length; t++) { v += co[t] * pw; pw *= u; } return v; }
     var XD = opts.xDegree || 5; // bậc theo chiều ngang: đủ ôm chỗ cong gấp ở gáy sách
-    var samples = [], nLines = 0, vmin = 1, vmax = -1, umin = 1, umax = -1;
+    var amps = [], samples = [], nLines = 0, vmin = 1, vmax = -1, umin = 1, umax = -1;
     for (var L = 1; L <= id; L++) {
       var cpt = comps[L], cw = cpt.x1 - cpt.x0, ch = cpt.y1 - cpt.y0 + 1;
       if (cw < w * 0.15 || ch > h * 0.045 || cw < ch * 6) continue;
@@ -1589,15 +1589,24 @@
       for (t2 = 0; t2 <= NS; t2++) mean += polyVal(co, ua + (ub - ua) * t2 / NS);
       mean /= NS + 1;
       var vb = mean / h * 2 - 1;
+      // Độ UỐN của dòng (so với đường thẳng nối hai đầu) – dùng để quyết định trang có cong thật không.
+      // Dòng chỉ nghiêng nhẹ trên trang phẳng (do phối cảnh / góc bắt lệch vài px) không được coi là cong,
+      // nếu không bước nắn sẽ kéo xô lệch cả vùng (vd. cột nhãn bên trái của biểu mẫu).
+      var ya = polyVal(co, ua), yb = polyVal(co, ub), amp = 0;
       for (t2 = 0; t2 <= NS; t2++) {
-        var uu = ua + (ub - ua) * t2 / NS;
-        samples.push({ u: uu, v: vb, d: polyVal(co, uu) - mean, wgt: (ub - ua) });
+        var uu = ua + (ub - ua) * t2 / NS, lin = ya + (yb - ya) * t2 / NS, yv = polyVal(co, uu);
+        if (Math.abs(yv - lin) > amp) amp = Math.abs(yv - lin);
+        samples.push({ u: uu, v: vb, d: yv - mean, wgt: (ub - ua) });
       }
+      amps.push(amp);
       nLines++;
       if (vb < vmin) vmin = vb; if (vb > vmax) vmax = vb;
       if (ua < umin) umin = ua; if (ub > umax) umax = ub;
     }
     if (nLines < 3) return none;
+    // Trang thật sự cong khi phần lớn dòng đều uốn: trung vị độ uốn ≥ 0.4% bề rộng (≥ 2px)
+    amps.sort(function (p1, p2) { return p1 - p2; });
+    if (amps[amps.length >> 1] < Math.max(2, w * 0.004)) return { image: img, applied: false, lines: nLines, maxShift: 0 };
     // trường dịch chuyển trơn: bậc 3 theo x, bậc ≤2 theo y (ít dòng → bậc 1)
     var dy = nLines >= 8 ? 2 : 1, terms = [];
     for (var pi = 0; pi <= XD; pi++) for (var pj = 0; pj <= dy; pj++) terms.push([pi, pj]);

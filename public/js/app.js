@@ -129,10 +129,22 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return liveError('Trình duyệt không hỗ trợ camera trực tiếp.');
     show('stepLive');
     $('liveHint').textContent = 'Đang mở camera…';
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    // Xin độ phân giải cao nhất có thể (tới 4K): bản scan lấy từ khung hình video nên độ phân giải
+    // video quyết định độ nét chữ (1080p chỉ ~100 dpi cho trang A4 → chữ mờ).
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
       .then(function (stream) {
         if (!$('stepLive').classList.contains('active')) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
         live.stream = stream;
+        var track = stream.getVideoTracks()[0];
+        try {
+          var caps = track.getCapabilities ? track.getCapabilities() : null;
+          if (caps && caps.width && caps.height && caps.width.max > (track.getSettings().width || 0)) {
+            track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(function () {});
+          }
+        } catch (e) { /* trình duyệt không hỗ trợ → giữ nguyên */ }
+        // Chụp ảnh tĩnh độ phân giải cảm biến (Chrome/Android hỗ trợ; Safari iPhone thì không)
+        live.imageCapture = null;
+        try { if (window.ImageCapture) live.imageCapture = new ImageCapture(track); } catch (e) { live.imageCapture = null; }
         var v = $('liveVideo');
         v.srcObject = stream;
         v.play().catch(function () {});
@@ -228,9 +240,10 @@
     ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = held >= 1 ? '#22c55e' : '#2dd4bf'; ctx.stroke();
     pts.forEach(function (p) { ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); });
-    hint.textContent = $('chkAuto').checked
+    var res = v.videoWidth + '×' + v.videoHeight + (Math.min(v.videoWidth, v.videoHeight) < 1500 ? ' (chữ có thể mờ – dùng "Chụp ảnh" để nét nhất)' : '') + ' · ';
+    hint.textContent = res + ($('chkAuto').checked
       ? (held < 0.15 ? 'Giữ yên máy…' : 'Giữ yên… ' + Math.round(held * 100) + '%')
-      : 'Đã thấy tờ giấy — bấm Chụp';
+      : 'Đã thấy tờ giấy — bấm Chụp');
   }
 
   function capture() {
@@ -239,11 +252,23 @@
     live.capturing = true;
     $('liveHint').textContent = 'Đang xử lý…';
     var vw = v.videoWidth, vh = v.videoHeight, liveCorners = live.target;
-    var s = setSource(v, vw, vh);
-    stopLive();
-    var fallback = liveCorners ? liveCorners.map(function (p) { return { x: p.x * s, y: p.y * s }; }) : null;
-    show('stepCrop');
-    setTimeout(function () { runDetection(fallback); }, 0);
+    function fromVideo() {
+      var s = setSource(v, vw, vh);
+      stopLive();
+      var fallback = liveCorners ? liveCorners.map(function (p) { return { x: p.x * s, y: p.y * s }; }) : null;
+      show('stepCrop');
+      setTimeout(function () { runDetection(fallback); }, 0);
+    }
+    if (live.imageCapture && live.imageCapture.takePhoto) {
+      live.imageCapture.takePhoto().then(loadBitmap).then(function (bmp) {
+        // ảnh tĩnh có thể khác tỉ lệ/kích thước video → quy đổi khung tạm theo tỉ lệ
+        var s = setSource(bmp, bmp.width, bmp.height), kx = bmp.width / vw, ky = bmp.height / vh;
+        stopLive();
+        var fb = liveCorners && Math.abs(kx - ky) < 0.02 ? liveCorners.map(function (p) { return { x: p.x * kx * s, y: p.y * ky * s }; }) : null;
+        show('stepCrop');
+        setTimeout(function () { runDetection(fb); }, 0);
+      }).catch(fromVideo);
+    } else fromVideo();
   }
 
   // ---------------------------------------------------------------------------
