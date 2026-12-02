@@ -498,80 +498,6 @@
     return clamp((m - 0.15) / 0.3, 0, 1);
   }
 
-  /**
-   * Lột lớp xấp giấy ở độ phân giải cao: mặt cắt độ sáng TRUNG BÌNH dọc theo cả cạnh (vệt mép các tờ
-   * bên dưới chạy suốt cạnh nên hiện rõ, chữ/vết bút lẻ tẻ bị trung bình hoá). Nếu phía trong cạnh hiện
-   * tại (≤ 2.5% trang) còn bậc sáng/tối đáng kể mà dải ở giữa là giấy sáng → đó là mép tờ trên cùng.
-   */
-  function peelFine(q, g, w, h) {
-    var cx = 0, cy = 0, k, oOut = 4, oIn = Math.max(8, Math.round(Math.min(w, h) * 0.025));
-    for (k = 0; k < 4; k++) { cx += q[k].x / 4; cy += q[k].y / 4; }
-    var paper = percentile(g, 0.9);
-    function at(x, y) { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= w || y >= h ? -1 : g[y * w + x]; }
-    function inward(A, B) {
-      var dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
-      if ((cx - (A.x + B.x) / 2) * nx + (cy - (A.y + B.y) / 2) * ny < 0) { nx = -nx; ny = -ny; }
-      return { dx: dx, dy: dy, nx: nx, ny: ny };
-    }
-    // độ dời vào trong (px) theo mặt cắt trung bình trên đoạn [t0, t1] của cạnh AB
-    function shiftFor(A, B, t0, t1, k) {
-      var v0 = inward(A, B), P = [], DK = [], o, t;
-      for (o = -oOut; o <= oIn + 1; o++) {
-        var sum = 0, n = 0, dk = 0;
-        for (t = t0; t <= t1; t += 0.0125) {
-          var v = at(A.x + v0.dx * t + v0.nx * o, A.y + v0.dy * t + v0.ny * o);
-          if (v >= 0) { sum += v; n++; if (v < paper * 0.45) dk++; }
-        }
-        P.push(n ? sum / n : -1);
-        DK.push(n ? dk / n : 0);
-      }
-      var D = [], base = 0;
-      for (o = 1; o < P.length - 1; o++) D[o] = (P[o + 1] >= 0 && P[o - 1] >= 0) ? P[o + 1] - P[o - 1] : 0;
-      for (o = 1; o <= oOut * 2; o++) if (Math.abs(D[o] || 0) > base) base = Math.abs(D[o]);
-      var best = 0, deep = 0, nd = 0;
-      for (o = P.length - 6; o < P.length; o++) if (P[o] >= 0) { deep += P[o]; nd++; }
-      deep = nd ? deep / nd : paper;                    // độ sáng mặt tờ trên cùng (sâu bên trong)
-      for (o = oOut + 4; o < P.length - 2; o++) {
-        // gặp nét CHỮ (điểm rất tối) trong dải → dừng: không bao giờ cắt vào dòng chữ sát mép
-        if (DK[o] > 0.006) break;
-        var dv = Math.abs(D[o] || 0);
-        if (dv < Math.max(5, base * 0.07) || dv < Math.abs(D[o - 1] || 0) || dv < Math.abs(D[o + 1] || 0)) continue;
-        // dải giữa cạnh hiện tại và đây (các lớp giấy bên dưới) phải tối hơn mặt tờ trên cùng
-        var sm = 0, cnt = 0;
-        for (var j = oOut + 2; j < o; j++) if (P[j] >= 0) { sm += P[j]; cnt++; }
-        if (!cnt || sm / cnt > deep - 5) continue;
-        best = o - oOut;
-      }
-      return best;
-    }
-    var L = [], any = false;
-    for (k = 0; k < 4; k++) {
-      var A = q[k], B = q[(k + 1) % 4], v1 = inward(A, B), sA = 0, sB = 0;
-      if (!borderSide(A, B, w, h)) {
-        // cả cạnh (lớp giấy chạy suốt) + từng đầu cạnh (lớp giấy chỉ lộ ở một đoạn)
-        var sAll = shiftFor(A, B, 0.1, 0.9, k);
-        sA = Math.max(sAll, shiftFor(A, B, 0.04, 0.4, k), shiftFor(A, B, 0.03, 0.2, k));
-        sB = Math.max(sAll, shiftFor(A, B, 0.6, 0.96, k), shiftFor(A, B, 0.8, 0.97, k));
-      }
-      if (sA || sB) any = true;
-      // độ dời đo ở giữa đoạn (t≈0.22 / 0.78) → ngoại suy ra hai đầu cạnh
-      var a = 0.22, b = 0.78, kA = sA + (sA - sB) * a / (b - a), kB = sB + (sB - sA) * (1 - b) / (b - a);
-      if (!(sA && sB) && (sA || sB)) { kA = sA; kB = sB; }
-      L.push({ A: { x: A.x + v1.nx * kA, y: A.y + v1.ny * kA }, B: { x: B.x + v1.nx * kB, y: B.y + v1.ny * kB } });
-    }
-    if (!any) return q;
-    var out = [];
-    for (k = 0; k < 4; k++) {
-      var L1 = L[(k + 3) % 4], L2 = L[k];
-      var x1 = L1.A.x, y1 = L1.A.y, x2 = L1.B.x, y2 = L1.B.y, x3 = L2.A.x, y3 = L2.A.y, x4 = L2.B.x, y4 = L2.B.y;
-      var den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
-      if (Math.abs(den) < 1e-9) return q;
-      var tt = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
-      out.push({ x: x1 + tt * (x2 - x1), y: y1 + tt * (y2 - y1) });
-    }
-    return isConvexQuad(out) ? out : q;
-  }
-
   /** Điểm của cạnh thứ k của tứ giác q (dùng chung cho chấm nhanh Hough và chấm đầy đủ). */
   function sideScore(ctx, q, k, band, stepLen) {
     var A = q[k], B = q[(k + 1) % 4];
@@ -593,15 +519,6 @@
     // (hệ số 0.9: khi hoà, ưu tiên cạnh khớp biên ảnh gốc vì chính xác hơn ảnh đã làm mờ)
     if (ctx.gradC) s = Math.max(s, 0.9 * sideSupport(ctx.gradC, ctx.w, ctx.h, A, B, ctx.thrC, band, stepLen));
     s *= 1 - 0.6 * inkBothSides(ctx, A, B); // nếp gấp / mép bóng chạy xuyên qua chữ ≠ mép giấy
-    // Hai ĐẦU cạnh cũng phải có mép: khung ghép từ mép của nhiều tờ khác nhau trong một xấp
-    // thường có một đầu cạnh chạy qua vùng không có mép giấy.
-    function seg(t0, t1) {
-      var P = { x: A.x + (B.x - A.x) * t0, y: A.y + (B.y - A.y) * t0 }, Q = { x: A.x + (B.x - A.x) * t1, y: A.y + (B.y - A.y) * t1 };
-      var v = sideSupport(ctx.grad, ctx.w, ctx.h, P, Q, ctx.thr, band, stepLen);
-      if (ctx.gradC) v = Math.max(v, 0.9 * sideSupport(ctx.gradC, ctx.w, ctx.h, P, Q, ctx.thrC, band, stepLen));
-      return v;
-    }
-    s = 0.65 * s + 0.35 * Math.min(s, seg(0, 0.25), seg(0.75, 1));
     return { s: s, border: false };
   }
 
@@ -631,7 +548,7 @@
   // Biến đổi Hough – tìm các đường thẳng dài (ứng viên cho 4 cạnh tờ giấy)
   // ---------------------------------------------------------------------------
 
-  function houghLines(edges, w, h, opts) {
+  function houghLines(edges, w, h) {
     var nT = 180, diag = Math.ceil(Math.sqrt(w * w + h * h)), nR = 2 * diag + 1;
     var acc = new Uint32Array(nT * nR), cosT = new Float32Array(nT), sinT = new Float32Array(nT), t, x, y;
     for (t = 0; t < nT; t++) { cosT[t] = Math.cos(t * Math.PI / nT); sinT[t] = Math.sin(t * Math.PI / nT); }
@@ -656,34 +573,13 @@
     }
     // giữ tối đa 4 đường mạnh nhất cho mỗi nhóm góc 15° → đa dạng hướng
     peaks.sort(function (a, b) { return b.votes - a.votes; });
-    var perBucket = {}, out = [], HB = (opts && opts.perBucket) || 4, HT = (opts && opts.total) || 40;
+    var perBucket = {}, out = [];
     peaks.forEach(function (p) {
       var bkt = Math.floor(p.t / 15);
       perBucket[bkt] = (perBucket[bkt] || 0) + 1;
-      if (perBucket[bkt] <= HB && out.length < HT) out.push(p);
+      if (perBucket[bkt] <= 4 && out.length < 40) out.push(p);
     });
     return out;
-  }
-
-  /**
-   * Đoạn LIỀN dài nhất (px) dọc đường thẳng L có biên vuông góc với nó (trên ảnh đã xoá chữ hoặc ảnh gốc).
-   * Mép giấy – kể cả mép mờ giấy trắng chồng giấy trắng – là một đoạn liền dài; dòng chữ thì không
-   * (chữ đã bị xoá ở ảnh xoá chữ, còn ở ảnh gốc chữ là chuỗi nét đứt).
-   */
-  function lineRun(L, gC, g, w, h, tC, t) {
-    var dx = -L.s, dy = L.c, x0 = L.c * L.rho, y0 = L.s * L.rho, best = 0, run = 0, gap = 0, R = Math.ceil(Math.hypot(w, h));
-    for (var u = -R; u <= R; u++) {
-      var x = x0 + dx * u, y = y0 + dy * u;
-      if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) { run = 0; gap = 0; continue; }
-      var ok = false;
-      for (var o = -1; o <= 1 && !ok; o++) {
-        var i = Math.round(y + L.s * o) * w + Math.round(x + L.c * o);
-        if (Math.abs(gC.gx[i] * L.c + gC.gy[i] * L.s) >= tC * 0.6 || Math.abs(g.gx[i] * L.c + g.gy[i] * L.s) >= t) ok = true;
-      }
-      if (ok) { run += 1 + gap; gap = 0; if (run > best) best = run; }
-      else if (++gap > 4) { run = 0; gap = 0; }
-    }
-    return best;
   }
 
   function intersectLines(a, b) {
@@ -695,7 +591,7 @@
   function angleDiff(a, b) { var d = Math.abs(a.t - b.t) % 180; return Math.min(d, 180 - d); }
 
   /** Ghép 2 cặp đường gần song song thành tứ giác, giữ lại các tứ giác điểm cao nhất. */
-  function houghQuads(lines, ctx, keep, margin) {
+  function houghQuads(lines, ctx, keep) {
     var grad = ctx.grad, w = ctx.w, h = ctx.h;
     lines = lines.concat(borderLines(w, h));
     var pairs = [], i, j, minSep = Math.min(w, h) * 0.15, cx = w / 2, cy = h / 2;
@@ -707,7 +603,7 @@
       if (Math.abs(di - dj) < minSep) continue;
       pairs.push([lines[i], lines[j]]);
     }
-    var mx = w * (margin || 0.03), my = h * (margin || 0.03), results = [];
+    var mx = w * 0.03, my = h * 0.03, results = [];
     for (i = 0; i < pairs.length; i++) for (j = i + 1; j < pairs.length; j++) {
       var A = pairs[i], B = pairs[j];
       if (angleDiff(A[0], B[0]) < 50) continue;
@@ -913,20 +809,6 @@
       candidates.push({ quad: r.quad, tag: 'hough', fit: 1 });
     });
 
-    // (e) Nhiều đường thẳng hơn (ảnh gốc + ảnh xoá chữ, ngưỡng thấp để bắt mép mờ), lọc theo đoạn mép liền
-    //     dài nhất. Trước đây chỉ giữ 4 đường mạnh nhất mỗi hướng → dòng chữ / kẻ bảng chiếm hết chỗ và mép
-    //     giấy thật bị loại. Góc được phép nằm ngoài khung ảnh tới 10%.
-    if (!opts.live) {
-      var eC = canny(gradC, w, h, loC * 0.5, hiC * 0.5), eG = canny(grad, w, h, lo, hi), eU = new Uint8Array(w * h);
-      for (var ie = 0; ie < w * h; ie++) eU[ie] = eC[ie] | eG[ie];
-      var many = houghLines(eU, w, h, { perBucket: 40, total: 500 });
-      many.forEach(function (L) { L.run = lineRun(L, gradC, grad, w, h, thrC, supportThr); });
-      many = many.filter(function (L) { return L.run >= Math.min(w, h) * 0.15; }).sort(function (a3, b3) { return b3.run - a3.run; });
-      var perB = {}, kept = [];
-      many.forEach(function (L) { var bk = Math.floor(L.t / 15); perB[bk] = (perB[bk] || 0) + 1; if (perB[bk] <= 8 && kept.length < 36) kept.push(L); });
-      houghQuads(kept, sctx, 60, 0.1).forEach(function (r) { candidates.push({ quad: r.quad, tag: 'lines', fit: 1 }); });
-    }
-
     // (d) cùng các bước trên ảnh đã xoá chữ: ngưỡng Otsu (giấy sáng hơn nền) …
     var tC = otsu(grayC), binC = new Uint8Array(w * h);
     for (var iC = 0; iC < w * h; iC++) binC[iC] = grayC[iC] > tC ? 1 : 0;
@@ -974,7 +856,6 @@
         var fgrad = sobel(gaussianBlur(toGray(fine.image), fw, fh, 1.2), fw, fh);
         var fthr = Math.max(20, percentile(fgrad.mag, 0.75) * 0.8);
         var fq = refineQuad(corners.map(function (p) { return { x: p.x * fs, y: p.y * fs }; }), fgrad, fw, fh, fthr, 0.02);
-        fq = peelFine(orderCorners(fq), toGray(fine.image), fw, fh);
         corners = orderCorners(fq).map(function (p) { return { x: p.x / fs, y: p.y / fs }; });
       }
       // cho phép góc nằm hơi ngoài khung hình (tờ giấy bị cắt một góc)
@@ -989,10 +870,6 @@
       var mxo = img.width * 0.1, myo = img.height * 0.1;
       corners = corners.map(function (p) { return { x: clamp(p.x, -mxo, img.width - 1 + mxo), y: clamp(p.y, -myo, img.height - 1 + myo) }; });
     } else {
-      // Cả 4 mép ảnh đều là giấy (chụp sát, tờ giấy phủ kín khung) → lấy toàn ảnh
-      var fq = defaultCorners(w, h, 0), minP = 1, sumP = 0;
-      for (var fk = 0; fk < 4; fk++) { var pp = borderPaperSupport(sctx, fq[fk], fq[(fk + 1) % 4], fq) / 0.6; minP = Math.min(minP, pp); sumP += pp / 4; }
-      if (minP >= 0.35 && sumP >= 0.6) return { corners: defaultCorners(img.width, img.height, 0), found: false, confidence: 0, method: 'frame' };
       // Không thấy mép giấy rõ (giấy trắng trên nền trắng, thiếu sáng…): ước lượng theo nội dung in
       var cq = opts.live ? null : contentQuad(candidates, sctx, rawGray, closedRaw);
       if (cq) {
