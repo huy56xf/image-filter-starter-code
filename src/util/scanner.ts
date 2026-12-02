@@ -29,7 +29,7 @@ export async function scanImage(input: Buffer | string, mode: ScanMode = "magic"
   let focal: number | null = Buffer.isBuffer(input) ? DocScanner.focalFromExif(input, photo.bitmap.width, photo.bitmap.height) : null;
   const origW = photo.bitmap.width;
   // Giới hạn độ phân giải làm việc ~300dpi khổ A4 để xử lý nhanh
-  const maxSide = 2600;
+  const maxSide = 3600;
   if (Math.max(photo.bitmap.width, photo.bitmap.height) > maxSide) {
     if (photo.bitmap.width >= photo.bitmap.height) photo.resize(maxSide, Jimp.AUTO);
     else photo.resize(Jimp.AUTO, maxSide);
