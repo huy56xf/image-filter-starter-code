@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var WORK_MAX = 2600;      // cạnh dài tối đa của ảnh làm việc (~300 dpi cho A4)
+  var WORK_MAX = 3600;      // cạnh dài tối đa của ảnh làm việc: giữ gần đủ chi tiết ảnh iPhone 12MP (4032px)
   var HANDLE_R = 14;        // bán kính tay nắm góc (px CSS)
 
   var $ = function (id) { return document.getElementById(id); };

@@ -498,6 +498,80 @@
     return clamp((m - 0.15) / 0.3, 0, 1);
   }
 
+  /**
+   * Lột lớp xấp giấy ở độ phân giải cao: mặt cắt độ sáng TRUNG BÌNH dọc theo cả cạnh (vệt mép các tờ
+   * bên dưới chạy suốt cạnh nên hiện rõ, chữ/vết bút lẻ tẻ bị trung bình hoá). Nếu phía trong cạnh hiện
+   * tại (≤ 2.5% trang) còn bậc sáng/tối đáng kể mà dải ở giữa là giấy sáng → đó là mép tờ trên cùng.
+   */
+  function peelFine(q, g, w, h) {
+    var cx = 0, cy = 0, k, oOut = 4, oIn = Math.max(8, Math.round(Math.min(w, h) * 0.025));
+    for (k = 0; k < 4; k++) { cx += q[k].x / 4; cy += q[k].y / 4; }
+    var paper = percentile(g, 0.9);
+    function at(x, y) { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= w || y >= h ? -1 : g[y * w + x]; }
+    function inward(A, B) {
+      var dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+      if ((cx - (A.x + B.x) / 2) * nx + (cy - (A.y + B.y) / 2) * ny < 0) { nx = -nx; ny = -ny; }
+      return { dx: dx, dy: dy, nx: nx, ny: ny };
+    }
+    // độ dời vào trong (px) theo mặt cắt trung bình trên đoạn [t0, t1] của cạnh AB
+    function shiftFor(A, B, t0, t1, k) {
+      var v0 = inward(A, B), P = [], DK = [], o, t;
+      for (o = -oOut; o <= oIn + 1; o++) {
+        var sum = 0, n = 0, dk = 0;
+        for (t = t0; t <= t1; t += 0.0125) {
+          var v = at(A.x + v0.dx * t + v0.nx * o, A.y + v0.dy * t + v0.ny * o);
+          if (v >= 0) { sum += v; n++; if (v < paper * 0.45) dk++; }
+        }
+        P.push(n ? sum / n : -1);
+        DK.push(n ? dk / n : 0);
+      }
+      var D = [], base = 0;
+      for (o = 1; o < P.length - 1; o++) D[o] = (P[o + 1] >= 0 && P[o - 1] >= 0) ? P[o + 1] - P[o - 1] : 0;
+      for (o = 1; o <= oOut * 2; o++) if (Math.abs(D[o] || 0) > base) base = Math.abs(D[o]);
+      var best = 0, deep = 0, nd = 0;
+      for (o = P.length - 6; o < P.length; o++) if (P[o] >= 0) { deep += P[o]; nd++; }
+      deep = nd ? deep / nd : paper;                    // độ sáng mặt tờ trên cùng (sâu bên trong)
+      for (o = oOut + 4; o < P.length - 2; o++) {
+        // gặp nét CHỮ (điểm rất tối) trong dải → dừng: không bao giờ cắt vào dòng chữ sát mép
+        if (DK[o] > 0.006) break;
+        var dv = Math.abs(D[o] || 0);
+        if (dv < Math.max(5, base * 0.07) || dv < Math.abs(D[o - 1] || 0) || dv < Math.abs(D[o + 1] || 0)) continue;
+        // dải giữa cạnh hiện tại và đây (các lớp giấy bên dưới) phải tối hơn mặt tờ trên cùng
+        var sm = 0, cnt = 0;
+        for (var j = oOut + 2; j < o; j++) if (P[j] >= 0) { sm += P[j]; cnt++; }
+        if (!cnt || sm / cnt > deep - 5) continue;
+        best = o - oOut;
+      }
+      return best;
+    }
+    var L = [], any = false;
+    for (k = 0; k < 4; k++) {
+      var A = q[k], B = q[(k + 1) % 4], v1 = inward(A, B), sA = 0, sB = 0;
+      if (!borderSide(A, B, w, h)) {
+        // cả cạnh (lớp giấy chạy suốt) + từng đầu cạnh (lớp giấy chỉ lộ ở một đoạn)
+        var sAll = shiftFor(A, B, 0.1, 0.9, k);
+        sA = Math.max(sAll, shiftFor(A, B, 0.04, 0.4, k), shiftFor(A, B, 0.03, 0.2, k));
+        sB = Math.max(sAll, shiftFor(A, B, 0.6, 0.96, k), shiftFor(A, B, 0.8, 0.97, k));
+      }
+      if (sA || sB) any = true;
+      // độ dời đo ở giữa đoạn (t≈0.22 / 0.78) → ngoại suy ra hai đầu cạnh
+      var a = 0.22, b = 0.78, kA = sA + (sA - sB) * a / (b - a), kB = sB + (sB - sA) * (1 - b) / (b - a);
+      if (!(sA && sB) && (sA || sB)) { kA = sA; kB = sB; }
+      L.push({ A: { x: A.x + v1.nx * kA, y: A.y + v1.ny * kA }, B: { x: B.x + v1.nx * kB, y: B.y + v1.ny * kB } });
+    }
+    if (!any) return q;
+    var out = [];
+    for (k = 0; k < 4; k++) {
+      var L1 = L[(k + 3) % 4], L2 = L[k];
+      var x1 = L1.A.x, y1 = L1.A.y, x2 = L1.B.x, y2 = L1.B.y, x3 = L2.A.x, y3 = L2.A.y, x4 = L2.B.x, y4 = L2.B.y;
+      var den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      if (Math.abs(den) < 1e-9) return q;
+      var tt = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+      out.push({ x: x1 + tt * (x2 - x1), y: y1 + tt * (y2 - y1) });
+    }
+    return isConvexQuad(out) ? out : q;
+  }
+
   /** Điểm của cạnh thứ k của tứ giác q (dùng chung cho chấm nhanh Hough và chấm đầy đủ). */
   function sideScore(ctx, q, k, band, stepLen) {
     var A = q[k], B = q[(k + 1) % 4];
@@ -856,6 +930,7 @@
         var fgrad = sobel(gaussianBlur(toGray(fine.image), fw, fh, 1.2), fw, fh);
         var fthr = Math.max(20, percentile(fgrad.mag, 0.75) * 0.8);
         var fq = refineQuad(corners.map(function (p) { return { x: p.x * fs, y: p.y * fs }; }), fgrad, fw, fh, fthr, 0.02);
+        fq = peelFine(orderCorners(fq), toGray(fine.image), fw, fh);
         corners = orderCorners(fq).map(function (p) { return { x: p.x / fs, y: p.y / fs }; });
       }
       // cho phép góc nằm hơi ngoài khung hình (tờ giấy bị cắt một góc)
@@ -1023,8 +1098,8 @@
     var W = Math.max(wTop, wBot), H = Math.max(hL, hR);
     var ar = realAspectRatio(c, imgW, imgH, { focal: focal });
     if (ar) {
-      // giữ nguyên độ phân giải theo chiều lớn hơn, chiều kia theo tỉ lệ thật
-      if (W / H > ar) H = W / ar; else W = H * ar;
+      // giữ nguyên DIỆN TÍCH (số điểm ảnh), chỉ đổi tỉ lệ → không phóng to ảnh lên làm mờ chữ
+      var area = W * H; W = Math.sqrt(area * ar); H = Math.sqrt(area / ar);
     }
     // Bắt dính về khổ chuẩn. Có EXIF thì tỉ lệ rất chính xác → dung sai A4 5%; không có thì 12%.
     // Ưu tiên A4 (thông dụng ở VN); Letter chỉ khi khớp rất sát.
@@ -1050,6 +1125,28 @@
     var dstPts = [{ x: -ix, y: -iy }, { x: W + ix, y: -iy }, { x: W + ix, y: Ht + iy }, { x: -ix, y: Ht + iy }];
     var H = getPerspectiveTransform(dstPts, corners); // ánh xạ ngược: đích -> nguồn
     var out = createImage(W, Ht), od = out.data, sd = img.data, sw = img.width, sh = img.height;
+    // tỉ lệ thu nhỏ (điểm nguồn / điểm đích): > 1.3 → lấy mẫu 2×2 mỗi điểm để tránh răng cưa
+    var srcSpan = Math.max(dist(corners[0], corners[1]), dist(corners[3], corners[2])) / W;
+    if (srcSpan > 1.3 && !opts.noSupersample) {
+      var acc = new Float32Array(W * Ht * 3), offs = [0.25, 0.75];
+      for (var yy = 0; yy < Ht; yy++) for (var xx = 0; xx < W; xx++) {
+        for (var oy = 0; oy < 2; oy++) for (var ox = 0; ox < 2; ox++) {
+          var xs = xx + offs[ox], ys = yy + offs[oy], dd = H[6] * xs + H[7] * ys + H[8];
+          var fx0 = (H[0] * xs + H[1] * ys + H[2]) / dd - 0.5, fy0 = (H[3] * xs + H[4] * ys + H[5]) / dd - 0.5;
+          var ix = Math.floor(fx0), iy = Math.floor(fy0), tx = fx0 - ix, ty = fy0 - iy;
+          var xa2 = clamp(ix, 0, sw - 1), xb2 = clamp(ix + 1, 0, sw - 1), ya2 = clamp(iy, 0, sh - 1), yb2 = clamp(iy + 1, 0, sh - 1);
+          var q00 = (ya2 * sw + xa2) * 4, q10 = (ya2 * sw + xb2) * 4, q01 = (yb2 * sw + xa2) * 4, q11 = (yb2 * sw + xb2) * 4, ai = (yy * W + xx) * 3;
+          for (var c2 = 0; c2 < 3; c2++) {
+            var tp = sd[q00 + c2] + (sd[q10 + c2] - sd[q00 + c2]) * tx, bt = sd[q01 + c2] + (sd[q11 + c2] - sd[q01 + c2]) * tx;
+            acc[ai + c2] += tp + (bt - tp) * ty;
+          }
+        }
+      }
+      for (var pi2 = 0, po = 0; pi2 < W * Ht; pi2++, po += 4) {
+        od[po] = acc[pi2 * 3] / 4; od[po + 1] = acc[pi2 * 3 + 1] / 4; od[po + 2] = acc[pi2 * 3 + 2] / 4; od[po + 3] = 255;
+      }
+      return out;
+    }
     for (var y = 0; y < Ht; y++) {
       var yc = y + 0.5;
       for (var x = 0; x < W; x++) {
@@ -1171,6 +1268,23 @@
   }
 
   /**
+   * Làm nét (unsharp mask) trên độ sáng: v + amount·(v − blur(v)), bỏ qua chênh lệch nhỏ (nhiễu nền).
+   * Bán kính theo độ phân giải ảnh để nét chữ sắc mà không tạo viền giả.
+   */
+  function sharpen(img, amount) {
+    var w = img.width, h = img.height, d = img.data, g = toGray(img);
+    var sigma = Math.max(0.6, Math.min(1.4, Math.max(w, h) / 2400));
+    var bl = gaussianBlur(g, w, h, sigma);
+    for (var i = 0, j = 0; i < g.length; i++, j += 4) {
+      var diff = g[i] - bl[i];
+      if (Math.abs(diff) < 3) continue;
+      var add = amount * diff;
+      d[j] = clamp(d[j] + add, 0, 255); d[j + 1] = clamp(d[j + 1] + add, 0, 255); d[j + 2] = clamp(d[j + 2] + add, 0, 255);
+    }
+    return img;
+  }
+
+  /**
    * Dọn mép bản scan: tô màu giấy cho các vùng KHÔNG PHẢI GIẤY (nền bàn, góc giấy bị gấp/thiếu,
    * bóng đậm sát mép) nằm trong dải sát mép ảnh và NỐI LIỀN với mép ảnh.
    * Chữ không chạm mép nên giữ nguyên. Kết quả: trang vuông vắn, không lẹm góc.
@@ -1261,14 +1375,15 @@
     var norm = cleanBorders(img, normalizeIllumination(img));
     switch (mode) {
       case 'gray': {
-        var n1 = levels(norm, 0.01, 0.6, 1.2, 225);
-        return grayImage(toGray(n1), n1.width, n1.height);
+        var n1 = levels(norm, 0.01, 0.6, 1.05, 225);
+        return sharpen(grayImage(toGray(n1), n1.width, n1.height), 0.6);
       }
       case 'bw':
         return binarize(norm);
       case 'magic':
       default:
-        return saturate(levels(norm, 0.005, 0.5, 1.35, 222), 1.25);
+        // gamma nhẹ (1.05) giữ viền mềm của nét chữ → chữ không phình đen / răng cưa; làm nét nhẹ sau cùng
+        return sharpen(saturate(levels(norm, 0.005, 0.5, 1.05, 222), 1.2), 0.6);
     }
   }
 
