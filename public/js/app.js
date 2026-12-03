@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var WORK_MAX = 3600;      // cạnh dài tối đa của ảnh làm việc: giữ gần đủ chi tiết ảnh iPhone 12MP (4032px)
+  var WORK_MAX = 2600;      // cạnh dài tối đa của ảnh làm việc (~300 dpi cho A4)
   var HANDLE_R = 14;        // bán kính tay nắm góc (px CSS)
 
   var $ = function (id) { return document.getElementById(id); };
@@ -129,22 +129,10 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return liveError('Trình duyệt không hỗ trợ camera trực tiếp.');
     show('stepLive');
     $('liveHint').textContent = 'Đang mở camera…';
-    // Xin độ phân giải cao nhất có thể (tới 4K): bản scan lấy từ khung hình video nên độ phân giải
-    // video quyết định độ nét chữ (1080p chỉ ~100 dpi cho trang A4 → chữ mờ).
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then(function (stream) {
         if (!$('stepLive').classList.contains('active')) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
         live.stream = stream;
-        var track = stream.getVideoTracks()[0];
-        try {
-          var caps = track.getCapabilities ? track.getCapabilities() : null;
-          if (caps && caps.width && caps.height && caps.width.max > (track.getSettings().width || 0)) {
-            track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(function () {});
-          }
-        } catch (e) { /* trình duyệt không hỗ trợ → giữ nguyên */ }
-        // Chụp ảnh tĩnh độ phân giải cảm biến (Chrome/Android hỗ trợ; Safari iPhone thì không)
-        live.imageCapture = null;
-        try { if (window.ImageCapture) live.imageCapture = new ImageCapture(track); } catch (e) { live.imageCapture = null; }
         var v = $('liveVideo');
         v.srcObject = stream;
         v.play().catch(function () {});
@@ -240,10 +228,9 @@
     ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = held >= 1 ? '#22c55e' : '#2dd4bf'; ctx.stroke();
     pts.forEach(function (p) { ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); });
-    var res = v.videoWidth + '×' + v.videoHeight + (Math.min(v.videoWidth, v.videoHeight) < 1500 ? ' (độ nét thấp)' : '') + ' · ';
-    hint.textContent = res + ($('chkAuto').checked
+    hint.textContent = $('chkAuto').checked
       ? (held < 0.15 ? 'Giữ yên máy…' : 'Giữ yên… ' + Math.round(held * 100) + '%')
-      : 'Đã thấy tờ giấy — bấm Chụp');
+      : 'Đã thấy tờ giấy — bấm Chụp';
   }
 
   function capture() {
@@ -252,33 +239,11 @@
     live.capturing = true;
     $('liveHint').textContent = 'Đang xử lý…';
     var vw = v.videoWidth, vh = v.videoHeight, liveCorners = live.target;
-    // Dùng ĐÚNG khung đang bắt trên màn hình (chỉ tinh chỉnh vài px cho sát mép), không nhận diện lại.
-    function useCorners(kx, ky, s) {
-      show('stepCrop');
-      setTimeout(function () {
-        if (!liveCorners) { runDetection(); return; }
-        var c = liveCorners.map(function (p) { return { x: p.x * kx * s, y: p.y * ky * s }; });
-        state.corners = DocScanner.refineCorners(state.src, c);
-        state.detection = { corners: state.corners, found: true, method: 'live' };
-        $('detectInfo').textContent = 'Đã chụp theo khung đang bắt. Kéo các góc nếu cần chỉnh.';
-        drawCrop();
-      }, 0);
-    }
-    function fromVideo() {
-      var s = setSource(v, vw, vh);
-      stopLive();
-      useCorners(1, 1, s);
-    }
-    if (live.imageCapture && live.imageCapture.takePhoto) {
-      live.imageCapture.takePhoto().then(loadBitmap).then(function (bmp) {
-        var kx = bmp.width / vw, ky = bmp.height / vh;
-        // ảnh tĩnh khác khung nhìn với video (tỉ lệ khác) → không quy đổi khung được, dùng khung hình video
-        if (Math.abs(kx - ky) / kx > 0.01) { fromVideo(); return; }
-        var s = setSource(bmp, bmp.width, bmp.height);
-        stopLive();
-        useCorners(kx, ky, s);
-      }).catch(fromVideo);
-    } else fromVideo();
+    var s = setSource(v, vw, vh);
+    stopLive();
+    var fallback = liveCorners ? liveCorners.map(function (p) { return { x: p.x * s, y: p.y * s }; }) : null;
+    show('stepCrop');
+    setTimeout(function () { runDetection(fallback); }, 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -419,7 +384,7 @@
         ? 'Đã nắn ' + state.dewarped.lines + ' dòng (lệch tối đa ' + Math.round(state.dewarped.maxShift) + ' px)'
         : (state.dewarped.lines >= 3 ? 'Trang đã phẳng' : 'Không đủ dòng chữ để nắn');
     } else $('dewarpInfo').textContent = '';
-    var out = DocScanner.enhance(base, state.mode, { upscale: true });
+    var out = DocScanner.enhance(base, state.mode);
     for (var r = 0; r < state.rotation; r++) out = DocScanner.rotate90(out, true);
     state.result = toCanvas(out);
     // chuẩn bị sẵn file JPEG: trên iPhone, bảng chia sẻ phải mở NGAY trong lúc bấm nút
