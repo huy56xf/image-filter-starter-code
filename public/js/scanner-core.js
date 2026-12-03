@@ -936,22 +936,6 @@
     return orderCorners(out);
   }
 
-  /**
-   * Tinh chỉnh khung có sẵn (vd. khung đang bắt khi quét trực tiếp) cho sát mép giấy ở độ phân giải cao,
-   * KHÔNG nhận diện lại từ đầu → không bao giờ nhảy sang khung khác. Mỗi góc chỉ được dời ≤ 2% ảnh.
-   */
-  function refineCorners(img, corners) {
-    var fine = downscale(img, 1400), fs = fine.scale, fw = fine.image.width, fh = fine.image.height;
-    var fgrad = sobel(gaussianBlur(toGray(fine.image), fw, fh, 1.2), fw, fh);
-    var fthr = Math.max(20, percentile(fgrad.mag, 0.75) * 0.8);
-    var q = orderCorners(corners.map(function (p) { return { x: p.x * fs, y: p.y * fs }; }));
-    var r = orderCorners(refineQuad(q, fgrad, fw, fh, fthr, 0.02)), lim = Math.max(fw, fh) * 0.02;
-    return r.map(function (p, i) {
-      var ok = Math.hypot(p.x - q[i].x, p.y - q[i].y) <= lim;
-      return { x: (ok ? p.x : q[i].x) / fs, y: (ok ? p.y : q[i].y) / fs };
-    });
-  }
-
   function defaultCorners(w, h, margin) {
     var mx = w * margin, my = h * margin;
     return [{ x: mx, y: my }, { x: w - 1 - mx, y: my }, { x: w - 1 - mx, y: h - 1 - my }, { x: mx, y: h - 1 - my }];
@@ -1039,8 +1023,8 @@
     var W = Math.max(wTop, wBot), H = Math.max(hL, hR);
     var ar = realAspectRatio(c, imgW, imgH, { focal: focal });
     if (ar) {
-      // giữ nguyên DIỆN TÍCH (số điểm ảnh), chỉ đổi tỉ lệ → không phóng to ảnh lên làm mờ chữ
-      var area = W * H; W = Math.sqrt(area * ar); H = Math.sqrt(area / ar);
+      // giữ nguyên độ phân giải theo chiều lớn hơn, chiều kia theo tỉ lệ thật
+      if (W / H > ar) H = W / ar; else W = H * ar;
     }
     // Bắt dính về khổ chuẩn. Có EXIF thì tỉ lệ rất chính xác → dung sai A4 5%; không có thì 12%.
     // Ưu tiên A4 (thông dụng ở VN); Letter chỉ khi khớp rất sát.
@@ -1066,28 +1050,6 @@
     var dstPts = [{ x: -ix, y: -iy }, { x: W + ix, y: -iy }, { x: W + ix, y: Ht + iy }, { x: -ix, y: Ht + iy }];
     var H = getPerspectiveTransform(dstPts, corners); // ánh xạ ngược: đích -> nguồn
     var out = createImage(W, Ht), od = out.data, sd = img.data, sw = img.width, sh = img.height;
-    // tỉ lệ thu nhỏ (điểm nguồn / điểm đích): > 1.3 → lấy mẫu 2×2 mỗi điểm để tránh răng cưa
-    var srcSpan = Math.max(dist(corners[0], corners[1]), dist(corners[3], corners[2])) / W;
-    if (srcSpan > 1.3 && !opts.noSupersample) {
-      var acc = new Float32Array(W * Ht * 3), offs = [0.25, 0.75];
-      for (var yy = 0; yy < Ht; yy++) for (var xx = 0; xx < W; xx++) {
-        for (var oy = 0; oy < 2; oy++) for (var ox = 0; ox < 2; ox++) {
-          var xs = xx + offs[ox], ys = yy + offs[oy], dd = H[6] * xs + H[7] * ys + H[8];
-          var fx0 = (H[0] * xs + H[1] * ys + H[2]) / dd - 0.5, fy0 = (H[3] * xs + H[4] * ys + H[5]) / dd - 0.5;
-          var ix = Math.floor(fx0), iy = Math.floor(fy0), tx = fx0 - ix, ty = fy0 - iy;
-          var xa2 = clamp(ix, 0, sw - 1), xb2 = clamp(ix + 1, 0, sw - 1), ya2 = clamp(iy, 0, sh - 1), yb2 = clamp(iy + 1, 0, sh - 1);
-          var q00 = (ya2 * sw + xa2) * 4, q10 = (ya2 * sw + xb2) * 4, q01 = (yb2 * sw + xa2) * 4, q11 = (yb2 * sw + xb2) * 4, ai = (yy * W + xx) * 3;
-          for (var c2 = 0; c2 < 3; c2++) {
-            var tp = sd[q00 + c2] + (sd[q10 + c2] - sd[q00 + c2]) * tx, bt = sd[q01 + c2] + (sd[q11 + c2] - sd[q01 + c2]) * tx;
-            acc[ai + c2] += tp + (bt - tp) * ty;
-          }
-        }
-      }
-      for (var pi2 = 0, po = 0; pi2 < W * Ht; pi2++, po += 4) {
-        od[po] = acc[pi2 * 3] / 4; od[po + 1] = acc[pi2 * 3 + 1] / 4; od[po + 2] = acc[pi2 * 3 + 2] / 4; od[po + 3] = 255;
-      }
-      return out;
-    }
     for (var y = 0; y < Ht; y++) {
       var yc = y + 0.5;
       for (var x = 0; x < W; x++) {
@@ -1209,23 +1171,6 @@
   }
 
   /**
-   * Làm nét (unsharp mask) trên độ sáng: v + amount·(v − blur(v)), bỏ qua chênh lệch nhỏ (nhiễu nền).
-   * Bán kính theo độ phân giải ảnh để nét chữ sắc mà không tạo viền giả.
-   */
-  function sharpen(img, amount, sigmaOpt) {
-    var w = img.width, h = img.height, d = img.data, g = toGray(img);
-    var sigma = sigmaOpt || Math.max(0.6, Math.min(1.4, Math.max(w, h) / 2400));
-    var bl = gaussianBlur(g, w, h, sigma);
-    for (var i = 0, j = 0; i < g.length; i++, j += 4) {
-      var diff = g[i] - bl[i];
-      if (Math.abs(diff) < 3) continue;
-      var add = amount * diff;
-      d[j] = clamp(d[j] + add, 0, 255); d[j + 1] = clamp(d[j + 1] + add, 0, 255); d[j + 2] = clamp(d[j + 2] + add, 0, 255);
-    }
-    return img;
-  }
-
-  /**
    * Dọn mép bản scan: tô màu giấy cho các vùng KHÔNG PHẢI GIẤY (nền bàn, góc giấy bị gấp/thiếu,
    * bóng đậm sát mép) nằm trong dải sát mép ảnh và NỐI LIỀN với mép ảnh.
    * Chữ không chạm mép nên giữ nguyên. Kết quả: trang vuông vắn, không lẹm góc.
@@ -1309,83 +1254,21 @@
   /**
    * @param mode 'original' | 'magic' (màu, nền trắng) | 'gray' | 'bw' (đen trắng)
    */
-  /** Phóng to bicubic (Catmull-Rom): biên nét chữ mượt, không bị vỡ khối như phóng to tuyến tính. */
-  function upscaleBicubic(img, k) {
-    var sw = img.width, sh = img.height, W = Math.round(sw * k), H = Math.round(sh * k), out = createImage(W, H), sd = img.data, od = out.data;
-    function cub(t) { var a = Math.abs(t); return a < 1 ? 1.5 * a * a * a - 2.5 * a * a + 1 : a < 2 ? -0.5 * a * a * a + 2.5 * a * a - 4 * a + 2 : 0; }
-    var wx = new Float32Array(W * 4), ix = new Int32Array(W * 4);
-    for (var x = 0; x < W; x++) {
-      var fx = (x + 0.5) / k - 0.5, x0 = Math.floor(fx);
-      for (var m = 0; m < 4; m++) { wx[x * 4 + m] = cub(fx - (x0 - 1 + m)); ix[x * 4 + m] = clamp(x0 - 1 + m, 0, sw - 1); }
-    }
-    for (var y = 0; y < H; y++) {
-      var fy = (y + 0.5) / k - 0.5, y0 = Math.floor(fy), wy = [], iy = [];
-      for (m = 0; m < 4; m++) { wy.push(cub(fy - (y0 - 1 + m))); iy.push(clamp(y0 - 1 + m, 0, sh - 1)); }
-      for (x = 0; x < W; x++) {
-        var r = 0, g = 0, b = 0;
-        for (var j = 0; j < 4; j++) {
-          var row = iy[j] * sw, wj = wy[j];
-          for (m = 0; m < 4; m++) {
-            var p = (row + ix[x * 4 + m]) * 4, wgt = wj * wx[x * 4 + m];
-            r += sd[p] * wgt; g += sd[p + 1] * wgt; b += sd[p + 2] * wgt;
-          }
-        }
-        var o = (y * W + x) * 4;
-        od[o] = r; od[o + 1] = g; od[o + 2] = b; od[o + 3] = 255;
-      }
-    }
-    return out;
-  }
-
-  /**
-   * Đường cong "nền trắng, nét giữ nguyên": giấy (sau chuẩn hoá ≈ 255) và vết mờ nhạt → trắng hẳn,
-   * nét chữ giữ đúng độ đậm và viền mềm vốn có (không kéo điểm đen → nét không phình dày).
-   * Chỉ tăng nhẹ độ tương phản phần tối để chữ in mờ/nhạt dễ đọc hơn.
-   */
-  var CORE = 1.6, DEBLUR = 1.0;
-  function cleanTone(img, white) {
-    var lut = new Uint8ClampedArray(256), W0 = white || 228;
-    for (var v = 0; v < 256; v++) {
-      var x = Math.min(1, v / W0);                       // trên mức W0 (giấy, vết mờ) → trắng hẳn
-      // lõi nét (tối) đậm hơn cho dễ đọc; phần viền sáng (x > 0.7) giữ nguyên → nét không phình dày
-      lut[v] = 255 * (x < 0.7 ? 0.7 * Math.pow(x / 0.7, CORE) : x);
-    }
-    var out = createImage(img.width, img.height), d = img.data, o = out.data;
-    for (var j = 0; j < d.length; j += 4) { o[j] = lut[d[j] | 0]; o[j + 1] = lut[d[j + 1] | 0]; o[j + 2] = lut[d[j + 2] | 0]; o[j + 3] = 255; }
-    return out;
-  }
-
-  function enhance(img, mode, opts) {
-    opts = opts || {};
+  function enhance(img, mode) {
     if (mode === 'original') return img;
-    // Trang độ phân giải thấp (quét trực tiếp từ video): phóng to bicubic TRƯỚC khi xử lý để biên chữ mượt
-    var minSide = Math.min(img.width, img.height);
-    if (opts.upscale && minSide < 1400) img = upscaleBicubic(img, Math.min(2, 1600 / minSide));
-    if (opts.style === 'v5') {
     // Khử bóng TRƯỚC, dọn mép SAU: sau khi chuẩn hoá ánh sáng, giấy nằm trong bóng trở lại trắng
     // nên không bị nhầm là nền bàn (trước đây dọn mép trên ảnh gốc → xoá mất chữ trong vùng bóng).
     var norm = cleanBorders(img, normalizeIllumination(img));
     switch (mode) {
       case 'gray': {
-        var n1 = levels(norm, 0.01, 0.6, 1.05, 225);
-        return sharpen(grayImage(toGray(n1), n1.width, n1.height), 0.6);
+        var n1 = levels(norm, 0.01, 0.6, 1.2, 225);
+        return grayImage(toGray(n1), n1.width, n1.height);
       }
       case 'bw':
         return binarize(norm);
       case 'magic':
       default:
-        // gamma nhẹ (1.05) giữ viền mềm của nét chữ → chữ không phình đen / răng cưa; làm nét nhẹ sau cùng
-        return sharpen(saturate(levels(norm, 0.005, 0.5, 1.05, 222), 1.2), 0.6);
-    }
-    }
-    var nm = cleanBorders(img, normalizeIllumination(img));
-    // Khử nhoè (unsharp mask) TRƯỚC khi đổi tông: phần nhoè hai bên nét bị thu lại → nét mảnh và rõ hơn,
-    // khác với tăng tương phản đơn thuần (làm nét phình dày). Ảnh càng nhoè (độ phân giải gốc thấp) càng mạnh.
-    nm = sharpen(nm, DEBLUR * (minSide < 1400 ? 1 : 0.6), 1.2 * Math.max(1, 1400 / minSide) * (minSide < 1400 ? Math.min(2, 1600 / minSide) / 2 : 0.6));
-    switch (mode) {
-      case 'gray': { var t = cleanTone(nm); return grayImage(toGray(t), t.width, t.height); }
-      case 'bw': return binarize(nm);
-      default: return saturate(cleanTone(nm), 1.1);
+        return saturate(levels(norm, 0.005, 0.5, 1.35, 222), 1.25);
     }
   }
 
@@ -1640,7 +1523,7 @@
     }
     function polyVal(co, u) { var v = 0, pw = 1; for (var t = 0; t < co.length; t++) { v += co[t] * pw; pw *= u; } return v; }
     var XD = opts.xDegree || 5; // bậc theo chiều ngang: đủ ôm chỗ cong gấp ở gáy sách
-    var amps = [], samples = [], nLines = 0, vmin = 1, vmax = -1, umin = 1, umax = -1;
+    var samples = [], nLines = 0, vmin = 1, vmax = -1, umin = 1, umax = -1;
     for (var L = 1; L <= id; L++) {
       var cpt = comps[L], cw = cpt.x1 - cpt.x0, ch = cpt.y1 - cpt.y0 + 1;
       if (cw < w * 0.15 || ch > h * 0.045 || cw < ch * 6) continue;
@@ -1666,24 +1549,15 @@
       for (t2 = 0; t2 <= NS; t2++) mean += polyVal(co, ua + (ub - ua) * t2 / NS);
       mean /= NS + 1;
       var vb = mean / h * 2 - 1;
-      // Độ UỐN của dòng (so với đường thẳng nối hai đầu) – dùng để quyết định trang có cong thật không.
-      // Dòng chỉ nghiêng nhẹ trên trang phẳng (do phối cảnh / góc bắt lệch vài px) không được coi là cong,
-      // nếu không bước nắn sẽ kéo xô lệch cả vùng (vd. cột nhãn bên trái của biểu mẫu).
-      var ya = polyVal(co, ua), yb = polyVal(co, ub), amp = 0;
       for (t2 = 0; t2 <= NS; t2++) {
-        var uu = ua + (ub - ua) * t2 / NS, lin = ya + (yb - ya) * t2 / NS, yv = polyVal(co, uu);
-        if (Math.abs(yv - lin) > amp) amp = Math.abs(yv - lin);
-        samples.push({ u: uu, v: vb, d: yv - mean, wgt: (ub - ua) });
+        var uu = ua + (ub - ua) * t2 / NS;
+        samples.push({ u: uu, v: vb, d: polyVal(co, uu) - mean, wgt: (ub - ua) });
       }
-      amps.push(amp);
       nLines++;
       if (vb < vmin) vmin = vb; if (vb > vmax) vmax = vb;
       if (ua < umin) umin = ua; if (ub > umax) umax = ub;
     }
     if (nLines < 3) return none;
-    // Trang thật sự cong khi phần lớn dòng đều uốn: trung vị độ uốn ≥ 0.4% bề rộng (≥ 2px)
-    amps.sort(function (p1, p2) { return p1 - p2; });
-    if (amps[amps.length >> 1] < Math.max(2, w * 0.004)) return { image: img, applied: false, lines: nLines, maxShift: 0 };
     // trường dịch chuyển trơn: bậc 3 theo x, bậc ≤2 theo y (ít dòng → bậc 1)
     var dy = nLines >= 8 ? 2 : 1, terms = [];
     for (var pi = 0; pi <= XD; pi++) for (var pj = 0; pj <= dy; pj++) terms.push([pi, pj]);
@@ -1750,8 +1624,6 @@
 
   return {
     detectDocument: detectDocument,
-    refineCorners: refineCorners,
-    _setCore: function (v, d) { CORE = v; if (d !== undefined) DEBLUR = d; },
     defaultCorners: defaultCorners,
     orderCorners: orderCorners,
     getPerspectiveTransform: getPerspectiveTransform,
