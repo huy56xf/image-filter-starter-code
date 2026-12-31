@@ -26,7 +26,7 @@
   function show(step) {
     if (step !== 'stepLive') stopLive();
     if ($('viewer')) $('viewer').hidden = true;
-    ['stepPick', 'stepLive', 'stepCrop', 'stepResult', 'stepPages'].forEach(function (id) {
+    ['stepPick', 'stepLive', 'stepCrop', 'stepResult', 'stepPages', 'stepMerge'].forEach(function (id) {
       $(id).classList.toggle('active', id === step);
     });
     if (step === 'stepCrop') requestAnimationFrame(layoutCrop);
@@ -52,7 +52,14 @@
   }
 
   function handleFiles(files) {
-    var list = Array.prototype.filter.call(files || [], function (f) { return /^image\//.test(f.type); });
+    files = Array.prototype.slice.call(files || []);
+    // File PDF (hoặc mọi file khi đang ở màn Nối PDF) → chuyển sang tính năng nối PDF.
+    var M = window.PdfMerge;
+    if (M && ($('stepMerge').classList.contains('active') || files.some(M.isPdf))) {
+      M.addFiles($('stepMerge').classList.contains('active') ? files : files.filter(M.isPdf));
+      return;
+    }
+    var list = files.filter(function (f) { return /^image\//.test(f.type); });
     if (!list.length) return;
     state.queue = list.slice(1);
     openFile(list[0]);
@@ -668,5 +675,10 @@
     renderPages();
   }
 
+  // Dùng chung cho tính năng nối PDF (merge.js)
+  window.ScanApp = {
+    show: show, download: download, shareFile: shareFile, stamp: stamp, fmtSize: fmtSize,
+    loadBitmap: loadBitmap, makePdf: makePdf, pageCount: function () { return state.pages.length; }
+  };
   init();
 })();

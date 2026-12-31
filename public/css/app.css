@@ -125,7 +125,41 @@ h2 { margin: 0; font-size: 18px; }
 .page button { font: inherit; border: none; background: none; color: var(--muted); cursor: pointer; padding: 4px; }
 .page button:hover { color: var(--text); }
 
+/* Nối PDF */
+.merge-wrap { position: relative; flex: 1; min-height: 160px; display: flex; flex-direction: column; overflow: auto; gap: 8px; }
+.merge-list { display: flex; flex-direction: column; gap: 6px; }
+.merge-empty {
+  flex: 1; min-height: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border: 2px dashed var(--border); border-radius: 12px; color: var(--muted); cursor: pointer; text-align: center; padding: 16px;
+}
+.merge-empty b { color: var(--text); }
+.drop.over ~ .merge-empty, .merge-empty:hover { border-color: var(--accent); }
+.merge-item {
+  display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 10px;
+}
+.merge-item.bad { border-color: #dc2626; }
+.merge-item.bad .fmeta { color: #dc2626; }
+.merge-item.dragging { opacity: .4; }
+.merge-item.drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.merge-item.drop-after { box-shadow: 0 3px 0 var(--accent); }
+.merge-item .grip { cursor: grab; color: var(--muted); letter-spacing: -3px; user-select: none; }
+.merge-item .num { min-width: 1.5em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.merge-item .ficon { font-size: 11px; font-weight: 700; color: #fff; background: #dc2626; border-radius: 4px; padding: 3px 5px; }
+.merge-item .fmain { flex: 1; min-width: 0; }
+.merge-item .fname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.merge-item .fmeta { font-size: 13px; color: var(--muted); }
+.merge-item .frange { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.merge-item .frange input {
+  width: 92px; font: inherit; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text);
+}
+.merge-item .fbtns button { font: inherit; border: none; background: none; color: var(--muted); cursor: pointer; padding: 4px 6px; }
+.merge-item .fbtns button:hover { color: var(--text); }
+code { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+
 @media (max-width: 520px) {
+  .merge-item { flex-wrap: wrap; }
+  .merge-item .fmain { flex-basis: 50%; }
   .step { padding: 8px 10px max(12px, env(safe-area-inset-bottom, 0px)); }
   .btn { padding: 8px 10px; }
 }

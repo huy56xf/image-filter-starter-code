@@ -3,10 +3,10 @@
  * (mọi xử lý ảnh đều chạy trên máy, không cần server).
  * Đổi VERSION mỗi khi phát hành bản mới để điện thoại tải lại.
  */
-var VERSION = 'scanner-v4';
+var VERSION = 'scanner-v4-merge1';
 var FILES = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/app.css', 'js/scanner-core.js', 'js/pdf.js', 'js/app.js',
+  'css/app.css', 'js/scanner-core.js', 'js/pdf.js', 'js/app.js', 'js/merge.js', 'js/vendor/pdf-lib.min.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
 

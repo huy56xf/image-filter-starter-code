@@ -43,8 +43,11 @@
           </label>
           <button class="btn" id="btnLive" hidden>Quét trực tiếp</button>
         </div>
+        <div class="row">
+          <button class="btn" id="btnMergeOpen">📎 Nối file PDF</button>
+        </div>
         <p id="pickMsg" class="hint warn" hidden></p>
-        <p class="hint">Hoặc kéo-thả / dán (Ctrl+V) ảnh vào đây. Mẹo: đặt giấy trên nền tối, chụp đủ 4 góc.</p>
+        <p class="hint">Hoặc kéo-thả / dán (Ctrl+V) ảnh vào đây (kéo file PDF vào để nối PDF). Mẹo: đặt giấy trên nền tối, chụp đủ 4 góc.</p>
       </div>
     </section>
 
@@ -117,6 +120,7 @@
           📷 Chụp trang tiếp
         </label>
         <button class="btn" id="btnMore">+ Thêm ảnh / Quét trực tiếp</button>
+        <button class="btn" id="btnPagesMerge">📎 Nối với file PDF khác</button>
       </div>
       <div class="toolbar">
         <label class="btn" for="chkLight"><input type="checkbox" id="chkLight"> File nhẹ (gửi nhanh)</label>
@@ -139,6 +143,36 @@
       </details>
     </section>
 
+    <!-- Nối nhiều file PDF / ảnh thành một PDF -->
+    <section id="stepMerge" class="step">
+      <div class="pages-head">
+        <h2>Nối file PDF</h2>
+        <span class="hint">Kéo ⋮⋮ hoặc bấm ↑↓ để sắp thứ tự</span>
+      </div>
+      <div class="merge-wrap">
+        <div id="mergeList" class="merge-list"></div>
+        <label id="mergeEmpty" class="merge-empty">
+          <input id="mergeInput" type="file" accept="application/pdf,.pdf,image/*" multiple hidden>
+          <b>Kéo-thả các file PDF vào đây</b>
+          <span>hoặc bấm để chọn (chọn được nhiều file một lúc; thêm được cả ảnh JPG/PNG)</span>
+        </label>
+        <div id="mergeBusy" class="busy" hidden><div class="spinner"></div></div>
+      </div>
+      <p class="hint center">Ô <b>Trang</b>: để trống = lấy cả file; hoặc ghi ví dụ <code>1-3, 5, 8-</code>. Trang được chép nguyên bản (chữ vẫn chọn/tìm được), không giảm chất lượng.</p>
+      <div class="toolbar">
+        <button class="btn" id="btnMergeBack">‹ Quay lại</button>
+        <label class="btn" for="mergeInput">+ Thêm file</label>
+        <button class="btn" id="btnMergeScan" hidden>+ Thêm trang đã quét</button>
+        <button class="btn" id="btnMergeSort">Xếp theo tên</button>
+        <button class="btn" id="btnMergeClear">Xoá hết</button>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btnMergeDl" disabled>Nối &amp; tải PDF</button>
+        <button class="btn" id="btnMergeShare" disabled>Chia sẻ</button>
+      </div>
+      <p id="mergeInfo" class="hint center"></p>
+    </section>
+
     <!-- Xem lớn từng trang -->
     <div id="viewer" class="viewer" hidden>
       <img id="viewerImg" alt="">
@@ -155,5 +189,6 @@
   <script src="js/scanner-core.js"></script>
   <script src="js/pdf.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/merge.js"></script>
 </body>
 </html>
